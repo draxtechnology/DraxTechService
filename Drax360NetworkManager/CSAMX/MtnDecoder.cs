@@ -63,6 +63,17 @@ namespace DraxTechnology
             return string.Format("{0},{1},{2},{3}", EventNode, EventLoop, 0, EventAddr);
         }
 
+        // Every field, for message types the service doesn't handle yet (General
+        // Control, 11): one real message is enough to see where AMX puts the sub-code
+        // and the panel/loop/device numbers before routing it.
+        public string FullDump()
+        {
+            return string.Format(
+                "{0} | on16={1} value={2} node={3} zone={4} op={5} controlType={6} dat=[{7},{8},{9},{10},{11},{12}] spare=[{13}] text='{14}' text2='{15}' text3='{16}'",
+                ToString(), On, Value, Node, Zone, Op, ControlType, Dat1, Dat2, Dat3, Dat4, Dat5, Dat6,
+                string.Join(",", Spare ?? new int[0]), Text, Text2, Text3);
+        }
+
         public override string ToString()
         {
             return string.Format(

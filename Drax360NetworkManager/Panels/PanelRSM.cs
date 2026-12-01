@@ -6,6 +6,8 @@ using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 #endregion
 
 namespace DraxTechnology.Panels
@@ -178,7 +180,42 @@ namespace DraxTechnology.Panels
             // outbound commands (Evacuate/Silence/Reset/etc.).
             public NetworkStream Stream;
             public readonly object WriteLock = new object();
+
+            // Outbound command queue (VB6 clsCommandQueue), guarded by WriteLock: one
+            // command in flight per node, removed on CAK/ACK, sent again after a NAK or
+            // when no reply comes, dropped once it expires.
+            public readonly List<QueuedCommand> Commands = new List<QueuedCommand>();
+            public int WaitingAckId;                 // 0 = nothing in flight
+            public DateTime SentAt = DateTime.MinValue;
+            public DateTime AttentionAt = DateTime.MinValue;
+
+            // Listed as in use in the VB node files (Data\*.rsm), so it is expected to
+            // talk: one that never does raises a comms fail (VB clsRSM.InUse).
+            public bool Expected;
+            public DateTime ExpectedSince = DateTime.MinValue;
         }
+
+        private class QueuedCommand
+        {
+            public int MessageID;
+            public string Body;
+            public string Label;
+            public DateTime Expiry;
+            public int Sends;
+        }
+
+        // VB6 CmdQ.Add(..., ExpirySeconds = 120, ...) for every command.
+        private const int kCommandExpirySeconds = 120;
+        // No CAK/ACK within this long: send the same command again.
+        private const int kAckTimeoutSeconds = 10;
+        // VB6 GetAttention blocks a repeat to the same address for 2 s; a little longer
+        // here as the connect itself can take a moment.
+        private const int kAttentionGapSeconds = 3;
+        // VB6 [Setup] BasePort default: where a module listens for "???" if it hasn't
+        // reported its own request port.
+        private const int kBasePort = 1471;
+        private System.Threading.Timer command_timer;
+        private int commandTimerBusy;
         private readonly Dictionary<int, ModuleState> modules = new Dictionary<int, ModuleState>();
         private readonly object modulesLock = new object();
 
@@ -211,6 +248,9 @@ namespace DraxTechnology.Panels
                 this.NotifyClient($"PanelRSM startup: giAmx1Offset={this.Offset} (section [{ksettingsetupsection}]).", false);
                 PassNWMDataToAMX1();
                 LoadDevices();
+                LoadConfiguredNodes();
+                // VB6 tmrCmdProcess: walk the queues once a second.
+                command_timer = new System.Threading.Timer(_ => ProcessCommandQueues(), null, 1000, 1000);
             }
         }
 
@@ -318,8 +358,13 @@ namespace DraxTechnology.Panels
                 case "CAK":
                 case "SAK":
                 case "ACK":
+                    // The panel has the command: take it off the queue, send the next.
+                    OnCommandReply(state, messageID, accepted: true);
+                    return new byte[0];
+
                 case "NAK":
-                    // responses to commands the manager sent — nothing to ack
+                    // Refused: VB6 keeps it queued and tries again.
+                    OnCommandReply(state, messageID, accepted: false);
                     return new byte[0];
 
                 default:
@@ -958,10 +1003,17 @@ namespace DraxTechnology.Panels
 
             foreach (ModuleState state in snapshot)
             {
-                if (state.LastRX == DateTime.MinValue)
+                // A node that has never talked is only watched if the node files say it
+                // is in use; it then goes offline once the window passes with nothing
+                // from it (before, a node silent from the start was never reported).
+                DateTime heardOrExpected = state.LastRX != DateTime.MinValue ? state.LastRX
+                                         : state.Expected ? state.ExpectedSince : DateTime.MinValue;
+                if (heardOrExpected == DateTime.MinValue)
                     continue;
 
-                double elapsedSeconds = (now - state.LastRX).TotalSeconds;
+                double elapsedSeconds = (now - heardOrExpected).TotalSeconds;
+                if (state.LastRX == DateTime.MinValue && elapsedSeconds <= onlineWindowSeconds)
+                    continue;   // not heard yet, still within its window: no state to report
                 bool isOnline = elapsedSeconds <= onlineWindowSeconds;
 
                 // Kickstart — mirrors VB6 frmRSMNetworkManager.frm:2018-2046 tmrProcess_Timer.
@@ -1355,12 +1407,6 @@ namespace DraxTechnology.Panels
                 }
                 stream = state.Stream;
             }
-            if (stream == null)
-            {
-                this.NotifyClient($"SendCommand {cmd} {Label(state)}: not currently connected", false);
-                return;
-            }
-
             // Build the DataPacket. Wire format from VB6 MakeNewMessage / CmdQ.Add:
             //   panel-wide  : cmdEnum
             //   device/zone : cmdEnum|panelID|loopNumber|deviceAddress|subAddress
@@ -1372,7 +1418,15 @@ namespace DraxTechnology.Panels
             // Zone disable/enable: VB6 puts the zone number into panelID
             // (cases 110/111: iPanelID = iLoopNumber) with loop/device/sub = 0.
             string dataPacket = ((int)cmd).ToString();
-            if (withDeviceParams)
+            if (!withDeviceParams)
+            {
+                // Panel-wide (reset, silence, evacuate, mute): panelID 0 = every panel on
+                // the module, loop/device/sub 0.  VB6 always sends the four fields (its
+                // CmdQ.Add test commands and General Control 101/103/105/106); the bare
+                // command number sent before this may not be accepted by the module.
+                dataPacket += kSeparator + "0" + kSeparator + "0" + kSeparator + "0" + kSeparator + "0";
+            }
+            else
             {
                 bool isZoneCmd = cmd == CmdToPanel.DisableZone || cmd == CmdToPanel.EnableZone;
                 if (isZoneCmd)
@@ -1390,24 +1444,230 @@ namespace DraxTechnology.Panels
             int messageID = NextMessageID();
             string body = "CMD" + kSeparator + messageID + kSeparator + targetModule + kSeparator
                           + (state.SerialNumber ?? "") + kSeparator + kSeparator + dataPacket;
-            byte[] bytes = scrambleandencodemessage(body);
 
+            // Queued, then sent as soon as the module can take it (VB6 CmdQ.Add with
+            // SendNow): a command for a module that is between connections waits for it
+            // instead of being dropped.
             lock (state.WriteLock)
+            {
+                state.Commands.Add(new QueuedCommand
+                {
+                    MessageID = messageID,
+                    Body = body,
+                    Label = $"{cmd} ({dataPacket})",
+                    Expiry = DateTime.Now.AddSeconds(kCommandExpirySeconds),
+                });
+            }
+            this.NotifyClient($"SendCommand {cmd} -> {Label(state)} queued (msgID={messageID}, params='{dataPacket}'){(stream == null ? ", not connected yet" : "")}", false);
+            SendNextCommand(state);
+        }
+
+        // VB6 clsCommandQueue.SendNextCommand: if nothing is in flight to this module,
+        // send its oldest command; if no connection is open, ask the module to connect.
+        private void SendNextCommand(ModuleState state)
+        {
+            var log = new List<string>();
+            bool needAttention = false;
+            lock (state.WriteLock)
+            {
+                DateTime now = DateTime.Now;
+                for (int i = state.Commands.Count - 1; i >= 0; i--)
+                {
+                    var c = state.Commands[i];
+                    if (c.Expiry > now) continue;
+                    state.Commands.RemoveAt(i);
+                    if (state.WaitingAckId == c.MessageID) state.WaitingAckId = 0;
+                    log.Add($"Command {c.Label} to {Label(state)} dropped: not acknowledged within {kCommandExpirySeconds}s (sent {c.Sends} time(s))");
+                }
+
+                if (state.Commands.Count > 0)
+                {
+                    bool waiting = state.WaitingAckId != 0 && (now - state.SentAt).TotalSeconds < kAckTimeoutSeconds;
+                    if (!waiting)
+                    {
+                        var next = state.Commands[0];
+                        NetworkStream stream = state.Stream;
+                        if (stream == null)
+                        {
+                            state.WaitingAckId = 0;
+                            needAttention = true;
+                        }
+                        else
+                        {
+                            if (state.WaitingAckId == next.MessageID)
+                                log.Add($"No reply to {next.Label} from {Label(state)} in {kAckTimeoutSeconds}s, sending again");
+                            try
+                            {
+                                byte[] bytes = scrambleandencodemessage(next.Body);
+                                stream.Write(bytes, 0, bytes.Length);
+                                stream.Flush();
+                                next.Sends++;
+                                state.TXmessages++; // Status-page "Transmitted messages" counter
+                                state.WaitingAckId = next.MessageID;
+                                state.SentAt = now;
+                                log.Add($"Sent {next.Label} to {Label(state)} (msgID={next.MessageID}, send {next.Sends})");
+                            }
+                            catch (Exception ex)
+                            {
+                                state.WaitingAckId = 0;
+                                log.Add($"Send {next.Label} to {Label(state)} failed: {ex.Message}; kept for retry");
+                            }
+                        }
+                    }
+                }
+            }
+            foreach (var line in log) this.NotifyClient(line, false);
+            if (needAttention) RequestAttention(state);
+        }
+
+        private void OnCommandReply(ModuleState state, int messageID, bool accepted)
+        {
+            string done = null;
+            lock (state.WriteLock)
+            {
+                int i = state.Commands.FindIndex(c => c.MessageID == messageID);
+                if (accepted && i >= 0)
+                {
+                    done = state.Commands[i].Label;
+                    state.Commands.RemoveAt(i);
+                }
+                if (state.WaitingAckId == messageID || i < 0) state.WaitingAckId = 0;
+            }
+            if (done != null) this.NotifyClient($"{Label(state)} acknowledged {done} (msgID={messageID})", false);
+            else if (!accepted) this.NotifyClient($"{Label(state)} refused msgID={messageID}; will retry", false);
+            SendNextCommand(state);
+        }
+
+        // VB6 tmrCmdProcess_Timer: once a second, every module with work queued.
+        private void ProcessCommandQueues()
+        {
+            if (Interlocked.Exchange(ref commandTimerBusy, 1) == 1) return;
+            try
+            {
+                List<ModuleState> snapshot;
+                lock (modulesLock) snapshot = new List<ModuleState>(modules.Values);
+                foreach (var state in snapshot)
+                {
+                    bool work;
+                    lock (state.WriteLock) work = state.Commands.Count > 0;
+                    if (work) SendNextCommand(state);
+                }
+            }
+            catch (Exception ex) { this.NotifyClient("RSM command queue: " + ex.Message, false); }
+            finally { Interlocked.Exchange(ref commandTimerBusy, 0); }
+        }
+
+        // VB6 GetAttention: with no connection open to a module, connect to its request
+        // port and send "???" (twice: the module doesn't acknowledge it).  The module
+        // then opens its own connection to us, and the queued command goes on that.
+        private void RequestAttention(ModuleState state)
+        {
+            string ip;
+            int port;
+            lock (state.WriteLock)
+            {
+                if ((DateTime.Now - state.AttentionAt).TotalSeconds < kAttentionGapSeconds) return;
+                state.AttentionAt = DateTime.Now;
+                ip = state.LastKnownIP;
+                port = state.RequestPort > 0 ? state.RequestPort : kBasePort;
+            }
+            if (string.IsNullOrEmpty(ip) || ip == "0")
+            {
+                this.NotifyClient($"{Label(state)}: command waiting, but no address known to ask it to connect", false);
+                return;
+            }
+            Task.Run(async () =>
             {
                 try
                 {
-                    stream.Write(bytes, 0, bytes.Length);
-                    stream.Flush();
-                    state.TXmessages++; // Status-page "Transmitted messages" counter
+                    using (var client = new TcpClient())
+                    {
+                        var connect = client.ConnectAsync(ip, port);
+                        if (await Task.WhenAny(connect, Task.Delay(3000)) != connect || !client.Connected)
+                        {
+                            this.NotifyClient($"Attention to {Label(state)} at {ip}:{port}: no answer", false);
+                            return;
+                        }
+                        var stream = client.GetStream();
+                        for (int i = 0; i < 2; i++)
+                        {
+                            string body = "???" + kSeparator + NextMessageID() + kSeparator + 0 + kSeparator + kSeparator + kSeparator + "???";
+                            byte[] bytes = scrambleandencodemessage(body);
+                            await stream.WriteAsync(bytes, 0, bytes.Length);
+                            await stream.FlushAsync();
+                        }
+                        this.NotifyClient($"Attention sent to {Label(state)} at {ip}:{port}", false);
+                    }
                 }
                 catch (Exception ex)
                 {
-                    this.NotifyClient($"SendCommand {cmd} {Label(state)} write failed: {ex.Message}", false);
+                    this.NotifyClient($"Attention to {Label(state)} at {ip}:{port} failed: {ex.Message}", false);
+                }
+            });
+        }
+
+        // VB6 clsRSM.LoadRSMNode: the node files Data\*.rsm under the AMX folder hold
+        // one section per node ([12]) with Use=1 for a node in use, plus its last known
+        // address and request port.  Those nodes are watched from start-up, so one that
+        // never talks raises a comms fail, and a command for one not yet connected can
+        // ask it to connect.
+        private void LoadConfiguredNodes()
+        {
+            string folder = Path.Combine(AmxFolders.Root(BaseFolder), "Data");
+            int count = 0;
+            try
+            {
+                if (!Directory.Exists(folder))
+                {
+                    this.NotifyClient($"PanelRSM: no node files ({folder} not found); nodes are watched once they first talk", false);
                     return;
                 }
+                foreach (string file in Directory.GetFiles(folder, "*.rsm"))
+                {
+                    foreach (var (node, keys) in ReadIniSections(file))
+                    {
+                        if (!int.TryParse(node, out int moduleNumber) || moduleNumber <= 0) continue;
+                        if (!keys.TryGetValue("Use", out string use) || ParseInt(use) == 0) continue;
+                        lock (modulesLock)
+                        {
+                            if (!modules.TryGetValue(moduleNumber, out ModuleState state))
+                                modules[moduleNumber] = state = new ModuleState { ModuleNumber = moduleNumber };
+                            state.Expected = true;
+                            state.ExpectedSince = DateTime.Now;
+                            if (keys.TryGetValue("LastKnownIP", out string ip) && ip != "0" && string.IsNullOrEmpty(state.LastKnownIP)) state.LastKnownIP = ip.Trim();
+                            if (keys.TryGetValue("RP", out string rp) && state.RequestPort == 0) state.RequestPort = ParseInt(rp);
+                            if (keys.TryGetValue("NodeName", out string name) && string.IsNullOrEmpty(state.FriendlyName)) state.FriendlyName = name.Trim();
+                            if (keys.TryGetValue("Site", out string site) && string.IsNullOrEmpty(state.Site)) state.Site = site.Trim();
+                        }
+                        count++;
+                    }
+                }
+                this.NotifyClient($"PanelRSM: {count} node(s) in use from {folder}", false);
             }
+            catch (Exception ex)
+            {
+                this.NotifyClient($"PanelRSM: could not read the node files in {folder}: {ex.Message}", false);
+            }
+        }
 
-            this.NotifyClient($"SendCommand {cmd} -> {Label(state)} (msgID={messageID}, params='{dataPacket}')", false);
+        private static List<(string Section, Dictionary<string, string> Keys)> ReadIniSections(string file)
+        {
+            var result = new List<(string, Dictionary<string, string>)>();
+            Dictionary<string, string> current = null;
+            foreach (string raw in File.ReadAllLines(file, Encoding.Default))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith(";")) continue;
+                if (line.StartsWith("[") && line.EndsWith("]"))
+                {
+                    current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    result.Add((line.Substring(1, line.Length - 2).Trim(), current));
+                    continue;
+                }
+                int eq = line.IndexOf('=');
+                if (current != null && eq > 0) current[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+            }
+            return result;
         }
 
         #endregion

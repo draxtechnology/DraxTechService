@@ -2847,7 +2847,7 @@ namespace DraxTechnology
                         break;
                     }
                     default:
-                        ln("MTX dispatch: unhandled OurType " + (int)rec.OurType + " (" + rec.OurType + ")");
+                        ln("MTX dispatch: unhandled OurType " + (int)rec.OurType + " (" + rec.OurType + "): " + rec.FullDump());
                         break;
                 }
             }
