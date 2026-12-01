@@ -10,7 +10,7 @@
        an equal version. -->
   <Package Name="Drax Technology Service"
            Manufacturer="Drax Technology"
-           Version="1.0.55"
+           Version="1.0.56"
            UpgradeCode="B5758DCA-6BC5-4E2C-BF55-7FA118631F65"
            Scope="perMachine"
            InstallerVersion="500">
@@ -262,6 +262,16 @@
                         ErrorControl="normal"
                         Account="LocalSystem"
                         Vital="yes">
+          <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
+               manager): restart after a crash or an error stop, after 10 s, then 30 s,
+               then every 60 s; the count resets after a day without failures.  Each
+               restart is logged by Windows in the System event log (7031/7034). -->
+          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
+          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
+            <Failure Action="restartService" Delay="10000" />
+            <Failure Action="restartService" Delay="30000" />
+            <Failure Action="restartService" Delay="60000" />
+          </ServiceConfigFailureActions>
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
@@ -317,6 +327,16 @@
                         ErrorControl="normal"
                         Account="LocalSystem"
                         Vital="yes">
+          <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
+               manager): restart after a crash or an error stop, after 10 s, then 30 s,
+               then every 60 s; the count resets after a day without failures.  Each
+               restart is logged by Windows in the System event log (7031/7034). -->
+          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
+          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
+            <Failure Action="restartService" Delay="10000" />
+            <Failure Action="restartService" Delay="30000" />
+            <Failure Action="restartService" Delay="60000" />
+          </ServiceConfigFailureActions>
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
@@ -372,6 +392,16 @@
                         ErrorControl="normal"
                         Account="LocalSystem"
                         Vital="yes">
+          <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
+               manager): restart after a crash or an error stop, after 10 s, then 30 s,
+               then every 60 s; the count resets after a day without failures.  Each
+               restart is logged by Windows in the System event log (7031/7034). -->
+          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
+          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
+            <Failure Action="restartService" Delay="10000" />
+            <Failure Action="restartService" Delay="30000" />
+            <Failure Action="restartService" Delay="60000" />
+          </ServiceConfigFailureActions>
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
@@ -427,6 +457,16 @@
                         ErrorControl="normal"
                         Account="LocalSystem"
                         Vital="yes">
+          <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
+               manager): restart after a crash or an error stop, after 10 s, then 30 s,
+               then every 60 s; the count resets after a day without failures.  Each
+               restart is logged by Windows in the System event log (7031/7034). -->
+          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
+          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
+            <Failure Action="restartService" Delay="10000" />
+            <Failure Action="restartService" Delay="30000" />
+            <Failure Action="restartService" Delay="60000" />
+          </ServiceConfigFailureActions>
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
