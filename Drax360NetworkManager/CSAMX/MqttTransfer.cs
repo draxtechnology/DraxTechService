@@ -246,10 +246,16 @@ namespace DraxTechnology
 
                     try
                     {
+                        // Events at QoS 1 (at least once): the broker then holds them for a
+                        // subscriber with a persistent session (the floor plan desk) while it
+                        // reconnects, instead of dropping a fire sent in the gap.  The log
+                        // mirror stays QoS 0.
                         var msg = new MqttApplicationMessageBuilder()
                             .WithTopic(topic)
                             .WithPayload(payload)
-                            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtMostOnce)
+                            .WithQualityOfServiceLevel(topic == _eventTopic
+                                ? MqttQualityOfServiceLevel.AtLeastOnce
+                                : MqttQualityOfServiceLevel.AtMostOnce)
                             .Build();
                         _client.PublishAsync(msg, _cts.Token).GetAwaiter().GetResult();
                     }
