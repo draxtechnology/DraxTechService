@@ -2512,9 +2512,14 @@ namespace DraxTechnology
         }
         private string[] ExtractTextBoxValues(string input)
         {
-            // Match "Text: X" and extract X
+            // Client test forms before 1.0.0.28 sent the TextBox objects themselves
+            // ("System.Windows.Forms.TextBox, Text: 1,..."): match "Text: X" and take X.
+            // From 1.0.0.28 they send the plain values ("3,1,0,5"), which matched
+            // nothing here and arrived as node 0, so accept both.
             var matches = Regex.Matches(input, @"Text:\s*(\d+)");
-            return matches.Cast<Match>().Select(m => m.Groups[1].Value).ToArray();
+            if (matches.Count > 0)
+                return matches.Cast<Match>().Select(m => m.Groups[1].Value).ToArray();
+            return input.Split(',').Select(v => v.Trim()).ToArray();
         }
         private static byte[] readpipemessage(PipeStream pipe)
         {
