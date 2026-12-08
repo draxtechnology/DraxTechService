@@ -2876,6 +2876,12 @@ namespace DraxTechnology.Panels
                  loop.ToString("D2") +
                  zone.ToString("D5");
             }
+            // Reset goes to the panel's own node, but the Inspire resets every panel
+            // on the network whichever one it's addressed to (Mike, panel 2 on the
+            // test network, 2026-12-08).  The VB is the same: Phil's PRLNetManager.bas
+            // Case PRLResetNetwork always sends panel 00, the whole network.  So a
+            // reset from AMX on one panel resetting them all is expected, not a bug.
+            // Mute (132) and disable, by contrast, act only on the addressed panel.
             if (action == ActionType.kRESET)
             {
                 message = ">IE" +
