@@ -10,7 +10,7 @@
        an equal version. -->
   <Package Name="Drax Technology Service"
            Manufacturer="Drax Technology"
-           Version="1.0.57"
+           Version="1.0.58"
            UpgradeCode="B5758DCA-6BC5-4E2C-BF55-7FA118631F65"
            Scope="perMachine"
            InstallerVersion="500">
@@ -263,15 +263,18 @@
                         Account="LocalSystem"
                         Vital="yes">
           <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
-               manager): restart after a crash or an error stop, after 10 s, then 30 s,
-               then every 60 s; the count resets after a day without failures.  Each
+               manager): restart after a crash, 10 s after each failure; the count
+               resets after a day without failures.  Each
                restart is logged by Windows in the System event log (7031/7034). -->
-          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
-          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
-            <Failure Action="restartService" Delay="10000" />
-            <Failure Action="restartService" Delay="30000" />
-            <Failure Action="restartService" Delay="60000" />
-          </ServiceConfigFailureActions>
+          <!-- WiX's util:ServiceConfig, not Windows Installer's own ServiceConfig /
+               ServiceConfigFailureActions: those failed the install with error 1939,
+               "could not be configured" (Mike, 2026-12-08).  util restarts on a crash
+               only, with one delay for every restart. -->
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="10"
+                              ResetPeriodInDays="1" />
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
@@ -328,15 +331,18 @@
                         Account="LocalSystem"
                         Vital="yes">
           <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
-               manager): restart after a crash or an error stop, after 10 s, then 30 s,
-               then every 60 s; the count resets after a day without failures.  Each
+               manager): restart after a crash, 10 s after each failure; the count
+               resets after a day without failures.  Each
                restart is logged by Windows in the System event log (7031/7034). -->
-          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
-          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
-            <Failure Action="restartService" Delay="10000" />
-            <Failure Action="restartService" Delay="30000" />
-            <Failure Action="restartService" Delay="60000" />
-          </ServiceConfigFailureActions>
+          <!-- WiX's util:ServiceConfig, not Windows Installer's own ServiceConfig /
+               ServiceConfigFailureActions: those failed the install with error 1939,
+               "could not be configured" (Mike, 2026-12-08).  util restarts on a crash
+               only, with one delay for every restart. -->
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="10"
+                              ResetPeriodInDays="1" />
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
@@ -393,15 +399,18 @@
                         Account="LocalSystem"
                         Vital="yes">
           <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
-               manager): restart after a crash or an error stop, after 10 s, then 30 s,
-               then every 60 s; the count resets after a day without failures.  Each
+               manager): restart after a crash, 10 s after each failure; the count
+               resets after a day without failures.  Each
                restart is logged by Windows in the System event log (7031/7034). -->
-          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
-          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
-            <Failure Action="restartService" Delay="10000" />
-            <Failure Action="restartService" Delay="30000" />
-            <Failure Action="restartService" Delay="60000" />
-          </ServiceConfigFailureActions>
+          <!-- WiX's util:ServiceConfig, not Windows Installer's own ServiceConfig /
+               ServiceConfigFailureActions: those failed the install with error 1939,
+               "could not be configured" (Mike, 2026-12-08).  util restarts on a crash
+               only, with one delay for every restart. -->
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="10"
+                              ResetPeriodInDays="1" />
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
@@ -458,15 +467,18 @@
                         Account="LocalSystem"
                         Vital="yes">
           <!-- Windows' own watchdog (the C# equivalent of AMX restarting a VB network
-               manager): restart after a crash or an error stop, after 10 s, then 30 s,
-               then every 60 s; the count resets after a day without failures.  Each
+               manager): restart after a crash, 10 s after each failure; the count
+               resets after a day without failures.  Each
                restart is logged by Windows in the System event log (7031/7034). -->
-          <ServiceConfig FailureActionsWhen="failedToStopOrReturnedError" OnInstall="yes" OnReinstall="yes" />
-          <ServiceConfigFailureActions OnInstall="yes" OnReinstall="yes" ResetPeriod="86400">
-            <Failure Action="restartService" Delay="10000" />
-            <Failure Action="restartService" Delay="30000" />
-            <Failure Action="restartService" Delay="60000" />
-          </ServiceConfigFailureActions>
+          <!-- WiX's util:ServiceConfig, not Windows Installer's own ServiceConfig /
+               ServiceConfigFailureActions: those failed the install with error 1939,
+               "could not be configured" (Mike, 2026-12-08).  util restarts on a crash
+               only, with one delay for every restart. -->
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="10"
+                              ResetPeriodInDays="1" />
           <util:PermissionEx User="Users"
                              ServiceQueryStatus="yes"
                              ServiceStart="yes"
