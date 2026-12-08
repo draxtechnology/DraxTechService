@@ -340,9 +340,13 @@ namespace DraxTechnology.Panels
             send_response_amx(evnum, "", message2);
         }
 
+        // Mute Buzzer: control 60 with 4 where Silence has 32 (Phil Spooner's
+        // frmADVNetworkManager.frm, Case 106 / Case 16).  It only logged before,
+        // so Mute did nothing on an Advanced panel (Mike, 2026-12-08).
         public override void MuteBuzzers(string passedvalues)
         {
-            Console.WriteLine(DateTime.Now + ": " + "GOT MUTE BUZZERS PLEASE SEND TO SERIAL PORT TO SILENCE ALARM");
+            Byte[] mute = new Byte[] { 60, 0, 4, 0, 0, 0 };
+            serialsend(definecontrol(mute));
         }
 
         public override void Reset(string passedvalues)

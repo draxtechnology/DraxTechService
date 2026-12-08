@@ -974,6 +974,22 @@ namespace DraxTechnology.Panels
                  zone.ToString("D5");
             }
 
+            // Silence (131) and Mute Buzzers (132) were missing, so both sent an
+            // empty frame.  Codes as Inspire / Notifier and this panel's own event
+            // list (132 = MuteBuzzer); not yet tried on a Max (Mike, 2026-12-08).
+            if (action == ActionType.kSILENCE || action == ActionType.kMUTEBUZZERS)
+            {
+                message = "IE" +
+                 node.ToString("D2") +
+                 (action == ActionType.kSILENCE ? "131" : "132") +
+                 iDayOfWeek +
+                 sHour.ToString("D2") +
+                 sMinute.ToString("D2") +
+                 sSecond.ToString("D2") +
+                 loop.ToString("D2") +
+                 zone.ToString("D5");
+            }
+
             if (action == ActionType.kRESETNETWORK)
             {
                 message = "IE00129" +
@@ -1070,6 +1086,12 @@ namespace DraxTechnology.Panels
                  sSecond.ToString("D2") +
                  "00" +
                  zone.ToString("D5");
+            }
+
+            if (message.Length == 0)
+            {
+                this.NotifyClient($"Morley Max: {action} isn't sent to this panel; nothing sent.");
+                return;
             }
 
             string sChecksum = CreateMAXChecksum(message);

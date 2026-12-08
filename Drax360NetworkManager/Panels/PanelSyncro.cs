@@ -1967,6 +1967,14 @@ namespace DraxTechnology.Panels
                 base.NotifyClient("Send Analogue to Syncro Node " + node + " Loop " + (loop - 1) + " Device " + device, false);
             }
 
+            // Silence and Mute Buzzers have no Syncro command here yet: say so
+            // rather than send an empty frame (Mike, 2026-12-08).
+            if (gbaryDataToTX[0] == null)
+            {
+                base.NotifyClient($"Syncro: {action} isn't sent to this panel; nothing sent.", false);
+                return;
+            }
+
             serialsendstring(gbaryDataToTX);
 
             if (action != ActionType.KANALOGUEDATA)

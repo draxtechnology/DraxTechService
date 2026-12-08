@@ -2913,6 +2913,24 @@ namespace DraxTechnology.Panels
                  zone.ToString("D5");
             }
 
+            // Mute Buzzers: as Silence with event code 132 (Phil Spooner's
+            // PRLNetManager.bas, Case PRLMuteBuzzers).  It was missing, so the
+            // message stayed empty and the checksum below threw "startIndex cannot
+            // be larger than length of string", from AMX and the test client alike
+            // (Mike, 2026-12-08).
+            if (action == ActionType.kMUTEBUZZERS)
+            {
+                message = ">IE" +
+                 node.ToString("D2") +
+                 "132" +
+                 iDayOfWeek +
+                 sHour.ToString("D2") +
+                 sMinute.ToString("D2") +
+                 sSecond.ToString("D2") +
+                 loop.ToString("D2") +
+                 zone.ToString("D5");
+            }
+
             if (action == ActionType.kDISABLEDEVICE)
             {
                 message = ">IE" +
@@ -2995,6 +3013,14 @@ namespace DraxTechnology.Panels
                  sSecond.ToString("D2") +
                  "00" +
                  zone.ToString("D5");
+            }
+
+            // A command with no message here is one this panel doesn't send: say so
+            // rather than fail on the empty string.
+            if (message.Length == 0)
+            {
+                this.NotifyClient($"Inspire: {action} isn't sent to this panel; nothing sent.");
+                return;
             }
 
             string sChecksum = gbHalfDuplex

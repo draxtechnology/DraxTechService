@@ -238,6 +238,11 @@ namespace DraxTechnology.Panels
             if (action == ActionType.kSILENCE)
                 message = $">IE{node:D2}131{iDayOfWeek}{sHH}{sMM}{sSS}{loop:D2}{zone:D5}";
 
+            // Mute Buzzers: as Silence with 132 (Phil's VB, Case NOTMuteBuzzers).  It was
+            // missing, so Mute did nothing on this panel (Mike, 2026-12-08).
+            if (action == ActionType.kMUTEBUZZERS)
+                message = $">IE{node:D2}132{iDayOfWeek}{sHH}{sMM}{sSS}{loop:D2}{zone:D5}";
+
             if (action == ActionType.kDISABLEDEVICE)
                 message = $">IE{node:D2}024{iDayOfWeek}{sHH}{sMM}{sSS}{loop:D2}{zone:D5}S{device:D2}";
 
