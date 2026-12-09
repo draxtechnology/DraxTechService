@@ -123,7 +123,7 @@ namespace DraxTechnology.Panels
                 this.Offset = base.GetSetting<int>(ksettingsetupsection, "giAmx1Offset");
                 KSFUseLoop = base.GetSetting<int>(ksettingsetupsection, "UseLoop");
 
-                string dbPath = AmxFolders.EventsDbPath(baselogfolder, msg => this.NotifyClient(msg));
+                string dbPath = AmxFolders.EventsDbPath(baselogfolder);
                 EspaEventsLegacyMigrator.EnsureMigrated(dbPath, msg => this.NotifyClient(msg));
 
                 _eventsDb = new EspaEventsContext(dbPath);
