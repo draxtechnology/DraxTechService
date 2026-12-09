@@ -31,5 +31,28 @@ namespace DraxTechnology
             }
             return basefolder;
         }
+
+        // The ESPA / ARM events database (text name -> node, loop, device),
+        // under the instance's data folder.  SQLite creates the file but not
+        // the folder, so a fresh NWM1 folder failed with "SQLite Error 14:
+        // unable to open database file" and the panel never started (Mike's
+        // Autronica site, 2026-12-09).  An install that moved from C:\AMX1 to
+        // C:\AMX1\NWM1 left its database at the root: copy it across once so
+        // the devices keep the addresses AMX already has.
+        public static string EventsDbPath(string basefolder, System.Action<string> log = null)
+        {
+            string dbPath = Path.Combine(basefolder, "data", "events.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(dbPath));
+            if (!File.Exists(dbPath))
+            {
+                string legacy = Path.Combine(Root(basefolder), "data", "events.db");
+                if (File.Exists(legacy) && !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(dbPath), System.StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(legacy, dbPath);
+                    log?.Invoke("Events DB: copied " + legacy + " to " + dbPath);
+                }
+            }
+            return dbPath;
+        }
     }
 }
