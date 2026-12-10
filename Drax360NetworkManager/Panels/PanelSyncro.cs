@@ -1757,7 +1757,9 @@ namespace DraxTechnology.Panels
 
             serialport.ReadTimeout = 500;
             serialport.ParityReplace = (byte)0;
-            serialport.ReceivedBytesThreshold = 8;
+            // 1, as the Inspire (1.0.0.61): at 8 a reply shorter than 8 bytes
+            // sat unread until more arrived, hiding it from the comms monitor.
+            serialport.ReceivedBytesThreshold = 1;
             try
             {
                 serialport.Open();
