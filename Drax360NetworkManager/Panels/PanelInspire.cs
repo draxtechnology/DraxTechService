@@ -2699,7 +2699,10 @@ namespace DraxTechnology.Panels
 
             serialport.ReadTimeout = 500;
             serialport.ParityReplace = (byte)0;
-            serialport.ReceivedBytesThreshold = 8;
+            // 1, as the VB read it (byte by byte): at 8 a short reply could sit
+            // unread until more bytes arrived, delaying the comms monitor's
+            // view of the panel on a quiet link.
+            serialport.ReceivedBytesThreshold = 1;
             try
             {
                 serialport.Open();
