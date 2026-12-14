@@ -780,6 +780,10 @@ namespace DraxTechnology
         // this token guarantees a real, complete message that the client maps back to "".
         // Must stay byte-for-byte identical to PipeProtocol.EmptyResult on the client.
         const string kpipeemptyresult = "\u0001EMPTY\u0001";
+        // How long the service waits on its pipes: for a connected client to
+        // send its command, and for the client to answer a forwarded AMX frame.
+        const int kpiperequesttimeoutms = 5000;
+        const int kpipereplytimeoutms = 5000;
 
         // Test inputs raised from the client's test box and not yet reset, stored as
         // the off-state event number (on-bit stripped) so "Test Box Reset All" can send
@@ -2047,10 +2051,28 @@ namespace DraxTechnology
                 string strret;
                 try
                 {
-                    var messagebytes = readpipemessage(pipeserversend);
+                    var messagebytes = await readpipemessageasync(pipeserversend, kpiperequesttimeoutms);
                     strresponse = Encoding.UTF8.GetString(messagebytes);
                     ln("Message received from client: " + strresponse);
                     strret = handlepiperesponse(strresponse) ?? "";
+                }
+                catch (OperationCanceledException) when (strresponse.Length == 0)
+                {
+                    // A client connected and then sent nothing. This is the
+                    // only server instance, so waiting on it would leave every
+                    // later client command (the setup and test box forms among
+                    // them) unanswered until that client closed.
+                    ln("Pipe: a client connected but sent no command within " + (kpiperequesttimeoutms / 1000) + " s; dropped it so the next command is answered", EventLogEntryType.Warning);
+                    try
+                    {
+                        if (pipeserversend?.IsConnected == true)
+                            pipeserversend.Disconnect();
+                    }
+                    catch (Exception ex)
+                    {
+                        ln("Error disconnecting pipe: " + ex.Message, EventLogEntryType.Error);
+                    }
+                    continue;
                 }
                 catch (Exception ex)
                 {
@@ -2112,7 +2134,7 @@ namespace DraxTechnology
 
         private async Task<string> sendreturnserver(string message)
         {
-            using (NamedPipeClientStream pipe = new NamedPipeClientStream(".", kpipenamereturn, PipeDirection.InOut))
+            using (NamedPipeClientStream pipe = new NamedPipeClientStream(".", kpipenamereturn, PipeDirection.InOut, PipeOptions.Asynchronous))
             {
                 // Local pipe: a running client accepts in milliseconds. Keep
                 // the no-client timeout short so a notification burst with no
@@ -2123,33 +2145,28 @@ namespace DraxTechnology
                 byte[] ba = Encoding.Default.GetBytes(message);
                 pipe.Write(ba, 0, ba.Length);
 
-                var result = await Task.Run(() =>
+                // The client answers OK at once. Sends to it run one at a time
+                // (sendreturncmd), so a reply that never came used to hold up
+                // every later NWM:SETUPSHOW / TBSHOW for good: AMX's
+                // Engineer/Inspire menu then did nothing until the client was
+                // restarted (Chubb site, 2026-12-14). Give up on the reply
+                // after a few seconds and say so in the log.
+                byte[] result;
+                try
                 {
-                    return readmessagereturn(pipe);
-                });
+                    result = await readpipemessageasync(pipe, kpipereplytimeoutms);
+                }
+                catch (OperationCanceledException)
+                {
+                    AMXTransfer.Instance.NotifyClient("Client did not answer '" + message + "' within " + (kpipereplytimeoutms / 1000) + " s; moved on so later commands still reach it");
+                    throw;
+                }
 
                 string strresponse = Encoding.Default.GetString(result);
 
                 Console.WriteLine(DateTime.Now + ": " + "Response received from Return server: " + strresponse);
 
                 return strresponse;
-            }
-        }
-        private static byte[] readmessagereturn(PipeStream pipe)
-        {
-            if (!pipe.IsConnected) return new byte[0];
-
-            byte[] buffer = new byte[1024];
-            using (var ms = new MemoryStream())
-            {
-                do
-                {
-                    var readBytes = pipe.Read(buffer, 0, buffer.Length);
-                    ms.Write(buffer, 0, readBytes);
-                }
-                while (!pipe.IsMessageComplete);
-
-                return ms.ToArray();
             }
         }
         private string handlepiperesponse(string strresponse)
@@ -2544,16 +2561,22 @@ namespace DraxTechnology
                 return matches.Cast<Match>().Select(m => m.Groups[1].Value).ToArray();
             return input.Split(',').Select(v => v.Trim()).ToArray();
         }
-        private static byte[] readpipemessage(PipeStream pipe)
+        // Reads one pipe message, giving up after timeoutms. Both ends open
+        // their pipes Asynchronous, so cancelling really stops the read (a
+        // plain Read waits for ever, and one quiet peer then wedged the pipe).
+        // Throws OperationCanceledException on timeout.
+        private static async Task<byte[]> readpipemessageasync(PipeStream pipe, int timeoutms)
         {
-            if (!pipe.IsConnected) return new byte[0];
-            byte[] buffer = new byte[2048];
+            if (!pipe.IsConnected) return Array.Empty<byte>();
+            using (var cts = new CancellationTokenSource(timeoutms))
             using (var ms = new MemoryStream())
             {
+                byte[] buffer = new byte[2048];
                 do
                 {
-                    var readBytes = pipe.Read(buffer, 0, buffer.Length);
-                    ms.Write(buffer, 0, readBytes);
+                    int readbytes = await pipe.ReadAsync(buffer, 0, buffer.Length, cts.Token).ConfigureAwait(false);
+                    if (readbytes == 0) break; // far end closed
+                    ms.Write(buffer, 0, readbytes);
                 }
                 while (!pipe.IsMessageComplete);
 
