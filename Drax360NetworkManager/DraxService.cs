@@ -982,6 +982,11 @@ namespace DraxTechnology
                 if (_logFileNameCache == null)
                     _logFileNameCache = getpanel().GetFileName;
                 string workinglogfile = Path.Combine(logdir, DateTime.Now.ToString("yyyy-MM-dd-") + _logFileNameCache + ".log");
+                // Open each day's file with the version, so a single log says
+                // which build wrote it without going back to the startup day's
+                // (Mike, 2026-12-14).
+                if (!File.Exists(workinglogfile))
+                    File.AppendAllText(workinglogfile, friendlytimestamp() + " Version = " + ServiceVersion() + "\r\n");
                 File.AppendAllText(workinglogfile, friendlytimestamp() + " " + message + "\r\n");
             }
             catch (Exception ex)
@@ -995,6 +1000,24 @@ namespace DraxTechnology
         }
 
         private string _logFileNameCache;
+
+        private static string _serviceVersion;
+
+        private static string ServiceVersion()
+        {
+            if (_serviceVersion == null)
+            {
+                try
+                {
+                    _serviceVersion = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version ?? "unknown";
+                }
+                catch
+                {
+                    _serviceVersion = "unknown";
+                }
+            }
+            return _serviceVersion;
+        }
 
         private void pad()
         {
