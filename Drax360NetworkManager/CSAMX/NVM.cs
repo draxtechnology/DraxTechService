@@ -132,7 +132,11 @@ namespace DraxTechnology
             // so truncate as well as pad.
             string ret = ourstr ?? "";
             if (ret.Length > ourwidth) ret = ret.Substring(0, ourwidth);
-            return Encoding.ASCII.GetBytes(ret.PadRight(ourwidth, (char)0));
+            // Latin-1, not ASCII: the panel's bytes reach us as (char)byte, so
+            // Latin-1 hands them back to AMX unchanged, one byte each, as the VB
+            // did.  ASCII turned every accented character into '?' (the Kentec
+            // Estonian "Süsteemi käivitus" became "S?steemi k?ivitus").
+            return Encoding.Latin1.GetBytes(ret.PadRight(ourwidth, (char)0));
         }
         #endregion
     }
