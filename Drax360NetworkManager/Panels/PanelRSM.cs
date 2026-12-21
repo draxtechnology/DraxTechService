@@ -69,7 +69,8 @@ namespace DraxTechnology.Panels
         // DXC global reset queue — mirrors VB6 clsResetQueue (Phil Spooner, 2015).
         // Tracks active ON events per AMX node for DX/NO/PE/KE module types so that
         // when a panel-reset signal arrives, any stale pre-reset alarms are auto-
-        // cleared in AMX rather than lingering. Off by default (giDXCReset=0 in ini).
+        // cleared in AMX rather than lingering. Only while the Setup page's "DX/Pearl/Kentec
+        // Global Reset" is ticked ([SetUp] DXCReset; unset = off, as the VB).
         //
         // Key: AMX node number (ModuleNumber + Offset). Value: set of (loop, address,
         // inputType) tuples recorded while events were active.
@@ -216,6 +217,9 @@ namespace DraxTechnology.Panels
         private const int kBasePort = 1471;
         private System.Threading.Timer command_timer;
         private int commandTimerBusy;
+        private const int kStatusCheckSeconds = 15;
+        private System.Threading.Timer status_timer;
+        private int statusTimerBusy;
         private readonly Dictionary<int, ModuleState> modules = new Dictionary<int, ModuleState>();
         private readonly object modulesLock = new object();
 
@@ -246,13 +250,68 @@ namespace DraxTechnology.Panels
                 // AMX node mismatches (events on wrong node / Reset can't find module).
                 // If this logs 0 but RSMMan.ini sets giAmx1Offset, the ini is not being read.
                 this.NotifyClient($"PanelRSM startup: giAmx1Offset={this.Offset} (section [{ksettingsetupsection}]).", false);
+                LogSetupSettings("startup");
                 PassNWMDataToAMX1();
                 LoadDevices();
                 LoadConfiguredNodes();
                 // VB6 tmrCmdProcess: walk the queues once a second.
                 command_timer = new System.Threading.Timer(_ => ProcessCommandQueues(), null, 1000, 1000);
+                // VB6 tmrProcess (~17 s): node timeouts are checked often enough for
+                // the shortest Node Timeout (60 s) to be honoured, not once a minute.
+                status_timer = new System.Threading.Timer(_ => RunNodeStatusCheck(), null, kStatusCheckSeconds * 1000, kStatusCheckSeconds * 1000);
             }
         }
+
+        #region RSM Setup page ([SetUp] in RSMMan.ini, VB frmRSMSetUP)
+        // Read on each use, so a Setup Save takes effect without a restart. Defaults
+        // are the VB's ReadFromIniFile defaults (RSMNetManagerSubs.bas LoadRSMNWMData).
+        private bool SetupFlag(string key, bool whenUnset)
+        {
+            string v = base.GetSetting<string>(ksettingsetupsection, key);
+            if (string.IsNullOrWhiteSpace(v)) return whenUnset;
+            v = v.Trim();
+            return v != "0" && !v.Equals("False", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // "Add Zone Numbers (if available)": zone text goes to AMX as "001 - text",
+        // or "Zone 001" when the panel has sent no text for the zone (VB GetZoneText).
+        private bool ZoneNumbersOn => SetupFlag("ZoneTexts", true);
+        // "Automatically Populate Isolation List" (VB giIsolationsList).
+        private bool IsolationListOn => SetupFlag("Isolations", true);
+        // "DX/Pearl/Kentec Global Reset" (VB giDXCReset).
+        private bool DxcResetOn => SetupFlag("DXCReset", false);
+
+        // "RSM Node Timeout": the ini holds the list position, as the VB wrote it
+        // (cboTimeout.ListIndex). The VB list reads 60 s, 90 s, 2, 3, 5, 10, 20 and
+        // 30 minutes; its Case 7 gave 2400 s for "30 minutes", 1800 is used here so
+        // the timeout is what the screen says.  Unset = position 1 (90 s), any other
+        // value = 60 s, as the VB.
+        private static readonly int[] kNodeTimeoutSeconds = { 60, 90, 120, 180, 300, 600, 1200, 1800 };
+        private int NodeTimeoutSeconds
+        {
+            get
+            {
+                string v = base.GetSetting<string>(ksettingsetupsection, "Timeout");
+                if (string.IsNullOrWhiteSpace(v)) return kNodeTimeoutSeconds[1];
+                return int.TryParse(v.Trim(), out int i) && i >= 0 && i < kNodeTimeoutSeconds.Length
+                    ? kNodeTimeoutSeconds[i] : 60;
+            }
+        }
+
+        private void LogSetupSettings(string when)
+        {
+            this.NotifyClient(
+                $"PanelRSM settings ({when}): offset={this.Offset} zoneNumbers={ZoneNumbersOn} " +
+                $"isolationList={IsolationListOn} globalReset={DxcResetOn} nodeTimeout={NodeTimeoutSeconds}s", false);
+        }
+
+        // The offset is held in a field, so a Setup Save re-reads it here.
+        public override void SettingsSaved()
+        {
+            this.Offset = base.GetSetting<int>(ksettingsetupsection, "giAmx1Offset");
+            LogSetupSettings("setup saved");
+        }
+        #endregion
 
         private void LoadDevices()
         {
@@ -437,10 +496,16 @@ namespace DraxTechnology.Panels
 
             // Pull cached zone text from prior ZTX (or contact-text override for status 200)
             string zoneText = "";
+            bool haveZoneText;
             lock (state.ZoneTexts)
             {
-                if (state.ZoneTexts.TryGetValue(zone, out string zt)) zoneText = zt;
+                haveZoneText = state.ZoneTexts.TryGetValue(zone, out string zt);
+                if (haveZoneText) zoneText = zt;
             }
+            // Setup "Add Zone Numbers (if available)" (VB GetZoneText): the zone number
+            // goes in front of the panel's text, or stands alone as "Zone 001".
+            if (zone > 0 && ZoneNumbersOn)
+                zoneText = haveZoneText ? $"{zone:000} - {zoneText}" : $"Zone {zone:000}";
             if (inputType == 15 && address == 200)
             {
                 zoneText = "Contact Your Fire Alarm Maintainer";
@@ -473,11 +538,9 @@ namespace DraxTechnology.Panels
             // giDXCReset defaults to 0 (off) in the ini [Setup] DXCReset.
             // When enabled, tracks active ON events for DX/NO/PE/KE modules so a
             // panel-reset signal auto-clears any stale pre-reset alarms in AMX.
-            // Not gated on giDXCReset here yet (ini loading pending diag branch merge);
-            // the feature is only active for the four module types, so it's safe to
-            // run unconditionally — it becomes meaningful when hardware exercises it.
+            // Gated on the Setup page's "DX/Pearl/Kentec Global Reset" tick.
             int amxNodeDxc = state.ModuleNumber + Offset;
-            switch (state.ModuleType)
+            switch (DxcResetOn ? state.ModuleType : "")
             {
                 case "DX": case "NO": case "PE": case "KE":
                     if (on)
@@ -513,7 +576,7 @@ namespace DraxTechnology.Panels
             // write with eventtype=2 (IsolationToAmx) populates the AMX isolation
             // list so operators can see which devices are currently isolated.
             // LoopNum=0 events are panel-wide status messages, not device isolations.
-            if (inputType == 4 && loopNum != 0)
+            if (IsolationListOn && inputType == 4 && loopNum != 0)
                 CSAMXSingleton.CS.SendAlarmToAMX_disable(evnum, deviceText, sDeviceType, zoneText, on);
 
             CSAMXSingleton.CS.FlushMessages();
@@ -754,7 +817,7 @@ namespace DraxTechnology.Panels
             // heartbeat period. Mirrors the VB grid's comms-driven ONLINE/OFFLINE.
             // Threshold pending confirmation with Mike.
             DateTime now = DateTime.Now;
-            double onlineWindowSeconds = kheartbeatdelayseconds * 2;
+            double onlineWindowSeconds = NodeTimeoutSeconds;
 
             var rows = new List<object>();
             lock (modulesLock)
@@ -805,7 +868,7 @@ namespace DraxTechnology.Panels
             }
 
             DateTime now = DateTime.Now;
-            double onlineWindowSeconds = kheartbeatdelayseconds * 2;
+            double onlineWindowSeconds = NodeTimeoutSeconds;
             bool online = s.LastRX > DateTime.MinValue
                 && (now - s.LastRX).TotalSeconds <= onlineWindowSeconds;
 
@@ -975,7 +1038,14 @@ namespace DraxTechnology.Panels
         protected override void heartbeat_timer_callback(object sender)
         {
             base.heartbeat_timer_callback(sender);
-            CheckNodeOnlineStatus();
+        }
+
+        private void RunNodeStatusCheck()
+        {
+            if (Interlocked.Exchange(ref statusTimerBusy, 1) == 1) return;
+            try { CheckNodeOnlineStatus(); }
+            catch (Exception ex) { this.NotifyClient("RSM node status check failed: " + ex.Message, false); }
+            finally { Interlocked.Exchange(ref statusTimerBusy, 0); }
         }
 
         // Mirrors VB6 clsRSM.UpdateNodeStatus / frmRSMNetworkManager.tmrProcess_Timer.
@@ -986,13 +1056,11 @@ namespace DraxTechnology.Panels
         //
         // VB6 event number:
         //   Online/Offline  : MakeInputNumber(node+offset, loop=0, addr=0, type=0) ON/OFF
-        // The timeout threshold mirrors giModuleTimeout default (90 s in VB6);
-        // using 2× the heartbeat interval (120 s) keeps it consistent with what
-        // BuildNodeSnapshot considers online. Adjust via RSMMan.ini giModuleTimeout
-        // once the ini loading fix (diag/settings-ini-load-logging) is merged.
+        // The timeout is the Setup page's Node Timeout (VB giModuleTimeout), the same
+        // window BuildNodeSnapshot uses for the grid's ONLINE/OFFLINE.
         private void CheckNodeOnlineStatus()
         {
-            const double onlineWindowSeconds = kheartbeatdelayseconds * 2.0;
+            double onlineWindowSeconds = NodeTimeoutSeconds;
             DateTime now = DateTime.Now;
 
             List<ModuleState> snapshot;
@@ -1024,7 +1092,7 @@ namespace DraxTechnology.Panels
                 // episode (KickstartSent guards against retrying on every heartbeat tick).
                 // VB6 also queues a MuteBuzzer at this point; we omit it as the stream close
                 // alone triggers the reconnect — we have no command queue to send into.
-                const double kickstartThreshold = onlineWindowSeconds - 45.0;
+                double kickstartThreshold = onlineWindowSeconds - 45.0;
                 if (isOnline
                     && elapsedSeconds > kickstartThreshold
                     && !state.KickstartSent

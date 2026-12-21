@@ -2506,6 +2506,11 @@ namespace DraxTechnology
                     // The client's Setup Save is SETTINGSSET + SETTINGSSAVE with
                     // no reload, so the Debug tick is picked up here.
                     ReadDebugLogSetting(abstractpanels.FirstOrDefault() ?? getpanel());
+                    foreach (AbstractPanel ap in abstractpanels)
+                    {
+                        try { ap?.SettingsSaved(); }
+                        catch (Exception ex) { Console.WriteLine(DateTime.Now + ": SettingsSaved failed: " + ex.Message); }
+                    }
                     break;
 
                 case "SERVICERESTART":

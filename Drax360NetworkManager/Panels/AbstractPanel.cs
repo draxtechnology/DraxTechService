@@ -554,6 +554,11 @@ namespace DraxTechnology.Panels
             return SettingsSingleton.Instance(this.FullFilePath).GetSetting<T>(section, name);
         }
 
+        // Called after the client's Setup Save (SETTINGSSAVE). A panel that holds a
+        // setting in a field (read once at start-up) picks up the new value here;
+        // settings read on each use need nothing.
+        public virtual void SettingsSaved() { }
+
         #endregion
 
         #region Protected Methods
