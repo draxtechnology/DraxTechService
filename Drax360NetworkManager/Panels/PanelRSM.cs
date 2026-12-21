@@ -245,7 +245,7 @@ namespace DraxTechnology.Panels
             if (!String.IsNullOrEmpty(identifier))
             {
                 heartbeat_timer = new System.Threading.Timer(heartbeat_timer_callback, this.Identifier, 500, kheartbeatdelayseconds * 1000);
-                this.Offset = base.GetSetting<int>(ksettingsetupsection, "giAmx1Offset");
+                this.Offset = ReadAmxOffset();
                 // Log the resolved offset at startup — a wrong offset shows up as
                 // AMX node mismatches (events on wrong node / Reset can't find module).
                 // If this logs 0 but RSMMan.ini sets giAmx1Offset, the ini is not being read.
@@ -298,6 +298,16 @@ namespace DraxTechnology.Panels
             }
         }
 
+        // AMX offset: giAmx1Offset, the C# key the Setup page writes; when that is
+        // unset, the VB's AmxAddress, so a site upgraded from the VB keeps its offset.
+        private int ReadAmxOffset()
+        {
+            string v = base.GetSetting<string>(ksettingsetupsection, "giAmx1Offset");
+            if (string.IsNullOrWhiteSpace(v))
+                v = base.GetSetting<string>(ksettingsetupsection, "AmxAddress");
+            return int.TryParse(v?.Trim(), out int offset) ? offset : 0;
+        }
+
         private void LogSetupSettings(string when)
         {
             this.NotifyClient(
@@ -308,7 +318,7 @@ namespace DraxTechnology.Panels
         // The offset is held in a field, so a Setup Save re-reads it here.
         public override void SettingsSaved()
         {
-            this.Offset = base.GetSetting<int>(ksettingsetupsection, "giAmx1Offset");
+            this.Offset = ReadAmxOffset();
             LogSetupSettings("setup saved");
         }
         #endregion
