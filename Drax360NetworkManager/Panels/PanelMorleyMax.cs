@@ -709,7 +709,10 @@ namespace DraxTechnology.Panels
                 }
                 catch (Exception ex)
                 {
-                    this.NotifyClient($"Morley Max: event code {eventcode} is not handled (device type {iDevicetype}, loop {loop}, address {address}); sent to AMX with no alarm type. {ex.Message}", false);
+                    // Either a code the driver has no case for, or a case that sets no
+                    // alarm type (System Reset, 129, as before).
+                    string known = Enum.IsDefined(typeof(enmEventType), eventcode) ? ((enmEventType)eventcode).ToString() : "not a known event code";
+                    this.NotifyClient($"Morley Max: event code {eventcode} ({known}) gave no alarm type (device type {iDevicetype}, loop {loop}, address {address}); sent to AMX with alarm type 0. {ex.Message}", false);
                     Console.WriteLine(DateTime.Now + ": " + $"Unexpected error: {ex.Message}");
                 }
 
