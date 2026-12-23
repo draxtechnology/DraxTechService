@@ -43,27 +43,44 @@ namespace DraxTechnology.Panels
         public override void Parse(byte[] buffer)
         {
             base.Parse(buffer);
-            int foundat = -1;
-            int bufferlength = this.buffer.Count;
 
-            byte[] ourmessage = this.buffer.ToArray();
-            for (int i = 0; i < ourmessage.Length; i++)
+            // Every complete frame in the buffer, in order, keeping any part-frame
+            // for the next read. Before, only the first frame was handled and the
+            // whole buffer cleared, so a frame arriving in the same read behind
+            // another (a fire straight after a status message, say) was lost
+            // without a trace; and a buffer starting with \r was never cleared.
+            while (true)
             {
-                if (ourmessage[i] == '\r')
-                {
-                    foundat = i;
-                    break;
+                byte[] ourmessage = this.buffer.ToArray();
+                int foundat = Array.IndexOf(ourmessage, (byte)'\r');
+                if (foundat < 0) return;
+                this.buffer.RemoveRange(0, foundat + 1);
 
-                }
+                // A \n left over from a \r\n ending belongs to no frame.
+                int start = 0;
+                while (start < foundat && (ourmessage[start] == '\n' || ourmessage[start] == ' ')) start++;
+                if (start == foundat) continue;
+                // The frame's bytes with its \r, as the IE field offsets and the
+                // zone-text length below were written against.
+                byte[] frame = new byte[foundat + 1 - start];
+                Array.Copy(ourmessage, start, frame, 0, frame.Length);
+                ParseFrame(frame);
             }
-            ;
-            if (foundat <= 0) return;
-            this.buffer.Clear();
-            string strmsg = Encoding.UTF8.GetString(ourmessage, 0, foundat);
-            if (!strmsg.StartsWith(">")) return;
+        }
+
+        private void ParseFrame(byte[] ourmessage)
+        {
+            string strmsg = Encoding.UTF8.GetString(ourmessage, 0, ourmessage.Length - 1);
+            if (!strmsg.StartsWith(">") || strmsg.Length < 3)
+            {
+                // Logged rather than dropped silently, so a trace shows everything
+                // the panel sent, including anything not in the >XX form.
+                Console.WriteLine(DateTime.Now + ": " + strmsg + " Received from Panel (not a >XX frame, ignored)");
+                return;
+            }
             string cmd = strmsg.Substring(1, 2);
 
-            Console.WriteLine(DateTime.Now + ": " + strmsg.Replace("\r", "") + " Received from Panel");
+            Console.WriteLine(DateTime.Now + ": " + strmsg + " Received from Panel");
 
             //
             if (cmd == "IS")
