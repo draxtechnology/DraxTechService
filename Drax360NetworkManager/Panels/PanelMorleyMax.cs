@@ -75,12 +75,15 @@ namespace DraxTechnology.Panels
             {
                 // Logged rather than dropped silently, so a trace shows everything
                 // the panel sent, including anything not in the >XX form.
-                Console.WriteLine(DateTime.Now + ": " + strmsg + " Received from Panel (not a >XX frame, ignored)");
+                this.NotifyClient("Received from Panel (not a >XX frame, ignored): " + strmsg, false);
                 return;
             }
             string cmd = strmsg.Substring(1, 2);
 
-            Console.WriteLine(DateTime.Now + ": " + strmsg + " Received from Panel");
+            // In the log, not just the console, so a site log shows the raw frame
+            // behind every event (the Apollo call point, 2026-12-23, could not be
+            // traced from the log alone).
+            this.NotifyClient("Received from Panel: " + strmsg, false);
 
             //
             if (cmd == "IS")
@@ -706,7 +709,7 @@ namespace DraxTechnology.Panels
                 }
                 catch (Exception ex)
                 {
-                    this.NotifyClient("gAlarmType " + gAlarmType + " " + ex.Message, false);
+                    this.NotifyClient($"Morley Max: event code {eventcode} is not handled (device type {iDevicetype}, loop {loop}, address {address}); sent to AMX with no alarm type. {ex.Message}", false);
                     Console.WriteLine(DateTime.Now + ": " + $"Unexpected error: {ex.Message}");
                 }
 
